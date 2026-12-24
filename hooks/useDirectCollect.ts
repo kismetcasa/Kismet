@@ -6,6 +6,7 @@ import { getAccount } from '@wagmi/core'
 import { base } from 'wagmi/chains'
 import { toast } from 'sonner'
 import { getAddress, type Address, type Hash } from 'viem'
+import type { CollectReview } from '@/lib/collectFunding'
 import { isValidTokenId } from '@/lib/address'
 import { giftRejectionMessage, planMint } from '@/lib/gift'
 import { trackFunnel } from '@/lib/funnel'
@@ -57,6 +58,8 @@ export interface CollectArgs {
   collectionAddress: Address
   tokenId: string
   amount?: number
+  /** Present only when returning from the optional Base funding review. */
+  review?: CollectReview
   comment?: string
   share?: CollectShareOffer
   /**
@@ -214,6 +217,8 @@ export function useDirectCollect(): UseDirectCollectReturn {
           return null
         }
         const { pricePerToken, currency } = sale
+        const { review } = args
+        if (review && currency !== 'eth') throw new Error('The sale currency changed. Review Collect again.')
 
         // Window check. resolveOnchainSale returns a configured sale whenever its
         // row exists (it checks neither bound), and the button's saleNotStarted /
@@ -248,12 +253,20 @@ export function useDirectCollect(): UseDirectCollectReturn {
           // limits before the caller signs anything.
           const mintFee = await readMintFeeWithBound(publicClient, collectionAddress)
 
+          if (review) {
+            const { checkReviewedMint } = await import('@/lib/collectFunding')
+            if (!review.isCurrent()) throw new Error('The Collect form changed. Review the mint again.')
+            checkReviewedMint(review, { collection: collectionAddress, tokenId: tokenIdBn, quantity,
+              comment, payer: account, mintTo, mintFee, ...sale }, getAccount(config))
+          }
+
           setStatus('minting')
           toast.loading('Confirm mint in wallet…', { id: TOAST_ID })
 
           hash = await writeContractAsync({
             chainId: base.id,
             address: collectionAddress,
+            ...(review ? { account } : {}),
             ...buildEthMintCall({
               tokenId: tokenIdBn,
               mintTo,
@@ -331,6 +344,15 @@ export function useDirectCollect(): UseDirectCollectReturn {
         })
         if (receipt.status !== 'success') {
           throw new Error('Mint reverted on-chain')
+        }
+
+        if (review) {
+          const { hasCollectMint } = await import('@/lib/collectFunding')
+          if (!hasCollectMint(receipt, collectionAddress, tokenIdBn, mintTo, quantity)) {
+            setStatus('error')
+            toast.error('Mint unverified. Check your wallet activity before trying again.', { id: TOAST_ID })
+            return null
+          }
         }
 
         // Post-mint recording: trending score, collected list, creator
