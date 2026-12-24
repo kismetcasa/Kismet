@@ -6,7 +6,7 @@ import { getAccount } from '@wagmi/core'
 import { base } from 'wagmi/chains'
 import { toast } from 'sonner'
 import { getAddress, type Address, type Hash } from 'viem'
-import type { CollectCost } from '@/lib/collectFunding'
+import type { CollectReview } from '@/lib/collectFunding'
 import { isValidTokenId } from '@/lib/address'
 import { giftRejectionMessage, planMint } from '@/lib/gift'
 import { trackFunnel } from '@/lib/funnel'
@@ -59,7 +59,7 @@ export interface CollectArgs {
   tokenId: string
   amount?: number
   /** Present only when returning from the optional Base funding review. */
-  review?: CollectCost
+  review?: CollectReview
   comment?: string
   share?: CollectShareOffer
   /**
@@ -255,6 +255,7 @@ export function useDirectCollect(): UseDirectCollectReturn {
 
           if (review) {
             const { checkReviewedMint } = await import('@/lib/collectFunding')
+            if (!review.isCurrent()) throw new Error('The Collect form changed. Review the mint again.')
             checkReviewedMint(review, { collection: collectionAddress, tokenId: tokenIdBn, quantity,
               comment, payer: account, mintTo, mintFee, ...sale }, getAccount(config))
           }

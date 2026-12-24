@@ -62,6 +62,7 @@ export async function readCollectCost(client: PublicClient, order: CollectOrder)
 }
 
 export type CollectCost = Awaited<ReturnType<typeof readCollectCost>>
+export type CollectReview = CollectCost & { isCurrent: () => boolean }
 
 export function delivery(cost: CollectCost, amount: bigint, ctx: BuildActionCallsContext) {
   if (amount <= 0n || amount !== cost.shortfall || ctx.chainId !== base.id ||
@@ -80,7 +81,7 @@ export function checkFunding(cost: CollectCost, current: CollectCost, review: Su
       quote.destinationAmount !== cost.shortfall || !cost.shortfall ||
       !isAddressEqual(current.payer, cost.payer) || !isAddressEqual(current.collection, cost.collection) ||
       current.tokenId !== cost.tokenId || current.quantity !== cost.quantity || current.comment !== cost.comment ||
-      current.balance !== cost.balance || current.reserve > cost.reserve ||
+      current.balance !== cost.balance || current.shortfall !== cost.shortfall || current.reserve !== cost.reserve ||
       current.pricePerToken !== cost.pricePerToken || current.mintFee !== cost.mintFee ||
       current.saleStart !== cost.saleStart || current.saleEnd !== cost.saleEnd) {
     throw new Error('The sale, balance or quote changed. Close and review funding again.')

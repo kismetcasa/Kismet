@@ -1,14 +1,14 @@
 // node --experimental-strip-types --import ./scripts/register-ts-alias.mjs scripts/verify-collect-funding.ts
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { encodeAbiParameters, encodeEventTopics, erc1155Abi, zeroAddress, type Log } from 'viem'
+import { encodeAbiParameters, encodeEventTopics, erc1155Abi, zeroAddress, zeroHash, type Address, type TransactionReceipt } from 'viem'
 import { base } from 'viem/chains'
 import type { SupplySubmissionReview } from '@spicenet-io/spiceflow-ui'
 import { checkFunding, checkReviewedMint, delivery, hasCollectMint, type CollectCost } from '../lib/collectFunding.ts'
 
-const payer = '0x1111111111111111111111111111111111111111'
-const other = '0x2222222222222222222222222222222222222222'
-const collection = '0x3333333333333333333333333333333333333333'
+const payer: Address = '0x1111111111111111111111111111111111111111'
+const other: Address = '0x2222222222222222222222222222222222222222'
+const collection: Address = '0x3333333333333333333333333333333333333333'
 const cost: CollectCost = {
   payer, collection, tokenId: 4n, quantity: 2n, comment: 'collected on kismet',
   pricePerToken: 1000n, mintFee: 17n, reserve: 50n, total: 2084n, balance: 2000n, shortfall: 84n,
@@ -31,7 +31,10 @@ test('changed terms, spent funds and stale sources cannot authorize funding', ()
     selectedAsset: { asset: { ...asset, ...a } }, feeQuote: { ...quote, ...q },
   } as SupplySubmissionReview)
   checkFunding(cost, cost, review())
-  for (const change of [{ balance: 2001n }, { mintFee: 18n }, { pricePerToken: 999n }, { saleEnd: 999n }, { reserve: 51n }]) {
+  const nearlyFunded = { ...cost, balance: cost.total - 1n, shortfall: 1n }
+  const covered = { ...nearlyFunded, reserve: cost.reserve - 1n, total: cost.total - 1n, shortfall: 0n }
+  assert.throws(() => checkFunding(nearlyFunded, covered, review({}, { destinationAmount: 1n })))
+  for (const change of [{ shortfall: 83n }, { reserve: 49n }, { comment: 'changed' }, { balance: 2001n }, { mintFee: 18n }, { pricePerToken: 999n }, { saleEnd: 999n }, { reserve: 51n }]) {
     assert.throws(() => checkFunding(cost, { ...cost, ...change }, review()))
   }
   for (const change of [{ owner: other }, { chainId: base.id }, { balance: 98n }, { balanceStatus: 'stale' }, { location: 'embedded' }]) {
@@ -44,8 +47,8 @@ test('changed terms, spent funds and stale sources cannot authorize funding', ()
 
 test('Collect needs a fresh fully funded review for this wallet and edition', () => {
   const ready = { ...cost, balance: cost.total, shortfall: 0n }
-  const mint = { ...ready, mintTo: payer as typeof payer }
-  const wallet = { address: payer as typeof payer, chainId: base.id }
+  const mint = { ...ready, mintTo: payer }
+  const wallet = { address: payer, chainId: base.id }
   checkReviewedMint(ready, mint, wallet)
   assert.throws(() => checkReviewedMint(cost, mint, wallet))
   assert.throws(() => checkReviewedMint(ready, mint, { ...wallet, address: other }))
@@ -56,11 +59,14 @@ test('Collect needs a fresh fully funded review for this wallet and edition', ()
 })
 
 test('a funding receipt or transfer is never a successful mint', () => {
-  const log = (from: typeof zeroAddress | typeof other, value: bigint) => ({
+  const log = (from: Address, value: bigint): TransactionReceipt['logs'][number] => ({
+    blockHash: zeroHash, blockNumber: 1n, transactionHash: zeroHash, transactionIndex: 0, logIndex: 0, removed: false,
     address: collection,
-    topics: encodeEventTopics({ abi: erc1155Abi, eventName: 'TransferSingle', args: { operator: payer, from, to: payer } }),
+    topics: encodeEventTopics({
+      abi: erc1155Abi, eventName: 'TransferSingle', args: { operator: payer, from, to: payer },
+    }) as TransactionReceipt['logs'][number]['topics'],
     data: encodeAbiParameters([{ type: 'uint256' }, { type: 'uint256' }], [4n, value]),
-  }) as Log
+  })
   const receipt = { status: 'success' as const, logs: [log(zeroAddress, 2n)] }
   assert(hasCollectMint(receipt, collection, 4n, payer, 2n))
   assert(!hasCollectMint({ ...receipt, status: 'reverted' }, collection, 4n, payer, 2n))

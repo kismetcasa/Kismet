@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { getAccount } from '@wagmi/core'
 import { useConfig, usePublicClient } from 'wagmi'
@@ -10,7 +10,7 @@ import {
   getChainIdsByNetwork, SpiceGuestSupply, type BuildActionCallsContext,
 } from '@spicenet-io/spiceflow-ui'
 import { useEnsureBase } from '@/lib/useEnsureBase'
-import { checkFunding, delivery, readCollectCost, type CollectCost, type CollectOrder } from '@/lib/collectFunding'
+import { checkFunding, delivery, readCollectCost, type CollectReview, type CollectOrder } from '@/lib/collectFunding'
 
 const chains = getChainIdsByNetwork('mainnet')
 const sources = chains.filter((id) => id !== base.id)
@@ -29,7 +29,7 @@ const flow = {
 interface Props {
   order: CollectOrder
   onCancel: () => void
-  onCollect: (cost: CollectCost) => Promise<void>
+  onCollect: (cost: CollectReview) => Promise<void>
   collecting: boolean
 }
 
@@ -40,10 +40,15 @@ export default function CollectFunding({ order, onCancel, onCollect, collecting 
   const config = useConfig()
   const client = usePublicClient({ chainId: base.id })
   const ensureBase = useEnsureBase()
-  const [review, setReview] = useState<CollectCost>()
+  const [review, setReview] = useState<CollectReview>()
   const [message, setMessage] = useState('')
   const [checking, setChecking] = useState(false)
   const busy = useRef(false)
+  // A wallet prompt or RPC refresh can outlive this form or its comment.
+  const generation = useRef(0)
+  useLayoutEffect(() => () => { generation.current++ }, [
+    order.payer, order.collection, order.tokenId, order.quantity, order.comment,
+  ])
   const cost = useQuery({
     queryKey: ['collect-cost', order.payer, order.collection, String(order.tokenId), String(order.quantity), order.comment],
     queryFn: () => readCollectCost(client!, order),
@@ -68,20 +73,25 @@ export default function CollectFunding({ order, onCancel, onCollect, collecting 
 
   async function proceed() {
     if (busy.current || collecting || !current || !client) return
+    const attempt = generation.current
+    const isCurrent = () => generation.current === attempt
     busy.current = true
     setChecking(true)
     setMessage('')
     try {
       await ensureBase()
-      await verifyWallet()
+      if (!isCurrent()) return
       const fresh = await cost.refetch({ throwOnError: true })
+      await verifyWallet()
+      if (!isCurrent()) return
       if (!fresh.data || fresh.data.total !== current.total || fresh.data.shortfall !== current.shortfall ||
-          fresh.data.pricePerToken !== current.pricePerToken || fresh.data.mintFee !== current.mintFee) {
+          fresh.data.pricePerToken !== current.pricePerToken || fresh.data.mintFee !== current.mintFee ||
+          fresh.data.saleStart !== current.saleStart || fresh.data.saleEnd !== current.saleEnd) {
         setMessage('The cost or balance changed. Review the updated amount.')
       } else if (current.shortfall > 0n) {
-        setReview(fresh.data)
+        setReview({ ...fresh.data, isCurrent })
       } else {
-        await onCollect(fresh.data)
+        await onCollect({ ...fresh.data, isCurrent })
       }
     } catch {
       setMessage('Check your wallet and the sale on Base before continuing.')
@@ -131,6 +141,7 @@ export default function CollectFunding({ order, onCancel, onCollect, collecting 
           beforeSubmit={async (quote) => {
             checkFunding(review, await readCollectCost(client, order), quote)
             await verifyWallet()
+            if (!review.isCurrent()) throw new Error('The Collect form changed. Review funding again.')
           }}
           onSuccess={async (hash) => {
             if (!isHash(hash)) throw new Error('Waiting for the Base funding receipt.')

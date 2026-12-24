@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useAccount, usePublicClient, useReadContract } from 'wagmi'
-import { mainnet } from 'wagmi/chains'
+import { base, mainnet } from 'wagmi/chains'
 import { toast } from 'sonner'
 import { ArrowLeft, Copy, Check, ChevronDown, ChevronUp, Star, X, Pencil, Eye, EyeOff, Send, Square, Clock, Paperclip } from 'lucide-react'
 import { isAddress } from 'viem'
@@ -21,7 +21,7 @@ import { useTextContent } from '@/lib/textCache'
 import { getCachedDetail, setCachedDetail } from '@/lib/momentCache'
 import { ERC1155_ABI } from '@/lib/seaport'
 import { ZORA_1155_TOKEN_INFO_ABI, isOpenEdition } from '@/lib/zoraMint'
-import type { CollectCost } from '@/lib/collectFunding'
+import type { CollectReview } from '@/lib/collectFunding'
 import { useDirectCollect } from '@/hooks/useDirectCollect'
 import { useComment } from '@/hooks/useComment'
 import { useEnsureConnected } from '@/hooks/useEnsureConnected'
@@ -505,6 +505,7 @@ export function MomentDetailView({ address, tokenId, initialDetail, fallbackMeta
   // Polled so "X collected" updates after a fresh collect without waiting
   // for the inprocess indexer.
   const { data: tokenInfo, refetch: refetchTokenInfo } = useReadContract({
+    chainId: base.id,
     address: address as `0x${string}`,
     abi: ZORA_1155_TOKEN_INFO_ABI,
     functionName: 'getTokenInfo',
@@ -732,7 +733,7 @@ export function MomentDetailView({ address, tokenId, initialDetail, fallbackMeta
 
   // `recipient` set = gift (mint straight to them, signer pays); unset = the
   // ordinary collect every existing caller runs.
-  async function handleCollect(recipient?: `0x${string}`, review?: CollectCost) {
+  async function handleCollect(recipient?: `0x${string}`, review?: CollectReview) {
     // No saleConfig gate — collect resolves price on-chain (see
     // useDirectCollect); gating on the display saleConfig would dead-end the
     // button. (Render-path saleConfig derefs stay guarded above.)
