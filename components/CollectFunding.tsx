@@ -15,9 +15,18 @@ import { checkFunding, delivery, readCollectCost, type CollectReview, type Colle
 const chains = getChainIdsByNetwork('mainnet')
 const sources = chains.filter((id) => id !== base.id)
 const destination = { chainId: base.id, address: zeroAddress, symbol: 'ETH', decimals: 18 }
-const rpcOverrides: Record<number, string> = {}
-if (process.env.NEXT_PUBLIC_BASE_RPC_URL) rpcOverrides[base.id] = process.env.NEXT_PUBLIC_BASE_RPC_URL
-if (process.env.NEXT_PUBLIC_MAINNET_RPC_URL) rpcOverrides[1] = process.env.NEXT_PUBLIC_MAINNET_RPC_URL
+// Keep Kismet's configured transports and use public RPCs for guest funding.
+const rpcOverrides: Record<number, string> = {
+  1: process.env.NEXT_PUBLIC_MAINNET_RPC_URL || 'https://ethereum-rpc.publicnode.com',
+  56: 'https://bsc-dataseed.bnbchain.org',
+  137: 'https://polygon.drpc.org',
+  143: 'https://rpc.monad.xyz',
+  4114: 'https://rpc.mainnet.citrea.xyz',
+  4663: 'https://rpc.mainnet.chain.robinhood.com',
+  [base.id]: process.env.NEXT_PUBLIC_BASE_RPC_URL || base.rpcUrls.default.http[0],
+  42161: 'https://arb1.arbitrum.io/rpc',
+  99901: 'https://rpc.elysium.kinetiq.xyz',
+}
 const flow = {
   network: 'mainnet' as const,
   appName: 'Kismet',
