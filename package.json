@@ -102,6 +102,9 @@
     "typescript": "5.8.3"
   },
   "overrides": {
+    "@spicenet-io/spiceflow-ui": {
+      "@spicenet-io/spiceflow-core": "0.11.0"
+    },
     "elliptic": "^6.6.1",
     "axios": "^1.17.0",
     "tmp": "^0.2.7",
