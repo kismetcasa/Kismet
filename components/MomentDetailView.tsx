@@ -21,6 +21,7 @@ import { useTextContent } from '@/lib/textCache'
 import { getCachedDetail, setCachedDetail } from '@/lib/momentCache'
 import { ERC1155_ABI } from '@/lib/seaport'
 import { ZORA_1155_TOKEN_INFO_ABI, isOpenEdition } from '@/lib/zoraMint'
+import type { CollectCost } from '@/lib/collectFunding'
 import { useDirectCollect } from '@/hooks/useDirectCollect'
 import { useComment } from '@/hooks/useComment'
 import { useEnsureConnected } from '@/hooks/useEnsureConnected'
@@ -73,6 +74,11 @@ import { RaffleAdminPanel } from './RaffleAdminPanel'
 import { SaleWindow } from './SaleWindow'
 import { RaffleCallout } from './RaffleCallout'
 import { useWriteContract } from '@/hooks/useWallet'
+
+const CollectFunding = dynamic(() => import('./CollectFunding'), {
+  ssr: false,
+  loading: () => <p className="px-5 pb-3 text-xs">Loading funding…</p>,
+})
 
 // The 3D pose-and-capture box is creator-only and needs a picked model before
 // it can render anything, so it is code-split (ssr:false) to keep
@@ -204,6 +210,7 @@ export function MomentDetailView({ address, tokenId, initialDetail, fallbackMeta
   // comment to force the panel's page-0 refresh once In Process has indexed.
   const [activityRefreshNonce, setActivityRefreshNonce] = useState(0)
   const [commentText, setCommentText] = useState('')
+  const [fundingFor, setFundingFor] = useState<string>()
   const [collected, setCollected] = useState(false)
   const { collect, status: collectStatus } = useDirectCollect()
   const collecting = collectStatus !== 'idle' && collectStatus !== 'done' && collectStatus !== 'error'
@@ -714,9 +721,18 @@ export function MomentDetailView({ address, tokenId, initialDetail, fallbackMeta
     }
   }
 
+  async function openFunding() {
+    const payer = await ensureConnected()
+    if (!payer) {
+      armPendingAction(() => { void openFunding() })
+      return
+    }
+    setFundingFor(`${address}:${tokenId}:${payer}`)
+  }
+
   // `recipient` set = gift (mint straight to them, signer pays); unset = the
   // ordinary collect every existing caller runs.
-  async function handleCollect(recipient?: `0x${string}`) {
+  async function handleCollect(recipient?: `0x${string}`, review?: CollectCost) {
     // No saleConfig gate — collect resolves price on-chain (see
     // useDirectCollect); gating on the display saleConfig would dead-end the
     // button. (Render-path saleConfig derefs stay guarded above.)
@@ -727,7 +743,7 @@ export function MomentDetailView({ address, tokenId, initialDetail, fallbackMeta
     if (!account) {
       // Picker is open — resume this collect once the user connects, so the
       // first tap carries through (see usePendingAction).
-      armPendingAction(() => { void handleCollect(recipient) })
+      if (!review) armPendingAction(() => { void handleCollect(recipient) })
       return
     }
     // No price passed — the hook reads the live sale on-chain (authoritative).
@@ -737,6 +753,7 @@ export function MomentDetailView({ address, tokenId, initialDetail, fallbackMeta
       amount: 1,
       comment: commentText.trim() || DEFAULT_COLLECT_COMMENT,
       ...(recipient ? { recipient } : {}),
+      ...(review ? { review } : {}),
       // Post-collect share prompt (Mini App only — the hook gates; also
       // ignored for gifts, whose toast names the recipient instead).
       // creatorName is the display fallback; the share flow re-resolves the
@@ -761,6 +778,7 @@ export function MomentDetailView({ address, tokenId, initialDetail, fallbackMeta
       return
     }
     if (result) {
+      setFundingFor(undefined)
       setCollected(true)
       setCommentText('')
       // Collect success gets the same native haptic the mint/follow/raffle
@@ -800,6 +818,10 @@ export function MomentDetailView({ address, tokenId, initialDetail, fallbackMeta
   const saleEndNum = detail?.saleConfig?.saleEnd ? Number(detail.saleConfig.saleEnd) : 0
   const saleNotStarted = Number.isFinite(saleStartNum) && saleStartNum > saleNowSec
   const saleEnded = Number.isFinite(saleEndNum) && saleEndNum > 0 && saleEndNum <= saleNowSec
+  const canFund = !isInMiniApp && !giftOpen && tokenInfo && !mintedOut && !saleNotStarted && !saleEnded &&
+    currency === 'eth' && saleConfig && BigInt(saleConfig.pricePerToken) > 0n
+  const fundingKey = `${address}:${tokenId}:${connectedAddress}`
+  const fundingOpen = connectedAddress && fundingFor === fundingKey
   const collectLabel = collecting
     ? 'collecting…'
     : mintedOut
@@ -2367,6 +2389,16 @@ export function MomentDetailView({ address, tokenId, initialDetail, fallbackMeta
             </div>
           </div>
 
+          {fundingOpen && (
+            <CollectFunding
+              key={fundingKey}
+              order={{ payer: connectedAddress, collection: address as `0x${string}`, tokenId: BigInt(tokenId),
+                quantity: 1n, comment: commentText.trim() || DEFAULT_COLLECT_COMMENT }}
+              collecting={collecting}
+              onCancel={() => setFundingFor(undefined)}
+              onCollect={(cost) => handleCollect(undefined, cost)}
+            />
+          )}
           {/* Action row: [price|supply] [collect] [gift]. Deliberately NO
               "list" column: with the flex-none price box and gift button, a
               fourth column left the phone/mini-app row too narrow — the
@@ -2374,7 +2406,7 @@ export function MomentDetailView({ address, tokenId, initialDetail, fallbackMeta
               collect button. Listing an owned edition lives on the holder's
               profile (MomentCard keepList) instead; the one owned-edition
               action this page keeps is "enter raffle", on its own row below. */}
-          <div className="px-5 py-4 flex gap-2 items-stretch">
+          <div className={fundingOpen ? 'hidden' : 'px-5 py-4 flex gap-2 items-stretch'}>
             {priceSupplyBox}
             {/* Gradient on the inner span, not the button box — see
                 MomentCard.renderCollectButton (Chromium seam with
@@ -2409,6 +2441,12 @@ export function MomentDetailView({ address, tokenId, initialDetail, fallbackMeta
               </button>
             )}
           </div>
+          {canFund && !fundingOpen && (
+            <button type="button" disabled={collecting} onClick={() => void openFunding()}
+              className="mx-5 mb-4 font-mono text-xs text-muted underline underline-offset-4 hover:text-ink disabled:opacity-50">
+              Fund from another chain
+            </button>
+          )}
           {giftOpen && !mintedOut && !saleNotStarted && !saleEnded && (
             <div className="px-5 pb-3">
               <GiftRecipientForm
